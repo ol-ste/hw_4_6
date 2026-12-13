@@ -165,9 +165,20 @@ static void ADC1_Init(void) {
 static uint32_t sum[CHANNELS];
 static uint32_t frames = 0;
 
+static uint16_t vmin = 4095;
+static uint16_t vmax = 0;
+
 /* Adds one half of the buffer to the running sums */
 static void process_half(const uint16_t *p) {
     for (uint32_t i = 0; i < FRAMES_PER_HALF; i++) {
+        if (p[0] < vmin) {
+            vmin = p[0];
+        }
+
+        if (p[0] > vmax) {
+            vmax = p[0];
+        }
+
         for (uint32_t ch = 0; ch < CHANNELS; ch++) {
             sum[ch] += *p++;
         }
@@ -188,8 +199,14 @@ static void log_values(void) {
     }
 
     /* the real supply voltage, calculated from the internal reference */
-    uint32_t vdda_mv     = 3300UL * VREFINT_CAL / vref;
-    uint32_t pot_mv      = pot * vdda_mv / 4095UL;
+    uint32_t vdda_mv = 3300UL * VREFINT_CAL / vref;
+
+    uint32_t pot_mv = pot * vdda_mv / 4095UL;
+
+    uint32_t vmin_mv = (uint32_t)vmin * vdda_mv / 4095UL;
+    uint32_t vmax_mv = (uint32_t)vmax * vdda_mv / 4095UL;
+    uint32_t vpp_mv  = vmax_mv - vmin_mv;
+
     uint32_t pot_percent = pot * 100UL / 4095UL;
 
     /* temperature in 0.1 C, raw value rescaled to 3.3 V first */
@@ -197,25 +214,31 @@ static void log_values(void) {
     int32_t t10   = 300 + (ts_33 - TS_CAL_30C) * 800 / (TS_CAL_110C - TS_CAL_30C);
     int32_t t_abs = t10 < 0 ? -t10 : t10;
 
-    int len = snprintf(
-        log_buf,
-        sizeof(log_buf),
-        "POT raw=%4lu %3lu%% %lu mV | TEMP %s%ld.%ld C | VDDA %lu mV | VREF raw=%lu | frames=%lu errors=%lu\r\n",
-        (unsigned long)pot,
-        (unsigned long)pot_percent,
-        (unsigned long)pot_mv,
-        t10 < 0 ? "-" : "",
-        (long)(t_abs / 10),
-        (long)(t_abs % 10),
-        (unsigned long)vdda_mv,
-        (unsigned long)vref,
-        (unsigned long)frames,
-        (unsigned long)adc_errors);
+    int len = snprintf(log_buf,
+                       sizeof(log_buf),
+                       "POT raw=%4lu %3lu%% | Vmin=%lu mV | Vmax=%lu mV | Vpp=%lu mV | Vavg=%lu mV | TEMP %s%ld.%ld C "
+                       "| VDDA %lu mV | VREF raw=%lu | frames=%lu errors=%lu\r\n",
+                       (unsigned long)pot,
+                       (unsigned long)pot_percent,
+                       (unsigned long)vmin_mv,
+                       (unsigned long)vmax_mv,
+                       (unsigned long)vpp_mv,
+                       (unsigned long)pot_mv,
+                       t10 < 0 ? "-" : "",
+                       (long)(t_abs / 10),
+                       (long)(t_abs % 10),
+                       (unsigned long)vdda_mv,
+                       (unsigned long)vref,
+                       (unsigned long)frames,
+                       (unsigned long)adc_errors);
 
     HAL_UART_Transmit_DMA(&huart2, (uint8_t *)log_buf, (uint16_t)len);
 
     sum[0] = sum[1] = sum[2] = 0;
     frames                   = 0;
+
+    vmin = 4095;
+    vmax = 0;
 }
 
 /* ====================== main ====================== */
